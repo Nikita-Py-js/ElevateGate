@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="ElevateGate.Client/ElevateGate.Client.csproj" Id="0bb73b93-898b-46fe-b610-88ac23c51e85" />
+  <Project Path="ElevateGate.TestClient/ElevateGate.TestClient.csproj" Id="94872966-b7d9-4eed-8990-1f82ac7ca948" />
+  <Project Path="ElevateGate/ElevateGate.csproj" Id="5dfbfd97-37a3-4877-b919-8b2fcc4e077a" />
+</Solution>
