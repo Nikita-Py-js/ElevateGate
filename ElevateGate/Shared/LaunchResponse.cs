@@ -9,8 +9,8 @@ namespace ElevateGate.Shared
         public int? ProcessId { get; set; }
         public string ErrorCode { get; set; }
         public string Message { get; set; }
+        public bool IsAdmin { get; set; }
 
-        // Для команды "list_programs"
         public List<ProgramInfo> Programs { get; set; } = new List<ProgramInfo>();
     }
 

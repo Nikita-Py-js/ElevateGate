@@ -6,6 +6,7 @@ namespace ElevateGate.Config
     {
         public string PipeName { get; set; } = "ElevateGatePipe";
         public List<string> AllowedUserSids { get; set; } = new List<string>();
+        public List<string> AdminUserSids { get; set; } = new List<string>();
         public List<AllowedProgram> AllowedPrograms { get; set; } = new List<AllowedProgram>();
     }
 

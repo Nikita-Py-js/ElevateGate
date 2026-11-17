@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -21,84 +22,87 @@ namespace ElevateGate.Pipe
             catch { }
         }
 
-        public Task<int> LaunchAsync(AllowedProgram program, IReadOnlyList<string> parameters)
+        public Task<int> LaunchAsync(AllowedProgram program, IReadOnlyList<string> parameters, uint targetSessionId)
         {
             return Task.Run(() =>
             {
-                Log($"--- Старт запуска: {program.Path} ---");
+                Log($"--- Старт запуска: {program.Path} в сессии {targetSessionId} ---");
 
-                // 1. Получаем ID активной консольной сессии (где сидит пользователь)
-                uint sessionId = WTSGetActiveConsoleSessionId();
-                if (sessionId == 0xFFFFFFFF)
-                    throw new Exception("Не удалось определить активную сессию.");
-
-                // 2. Получаем токен пользователя этой сессии
-                Log($"Запрос токена пользователя для сессии {sessionId}...");
-                if (!WTSQueryUserToken(sessionId, out IntPtr userToken))
-                {
-                    int err = Marshal.GetLastWin32Error();
-                    Log($"ОШИБКА WTSQueryUserToken. Код: {err}");
-                    throw new Win32Exception(err, "Не удалось получить токен пользователя.");
-                }
-                Log("Токен успешно получен.");
+                IntPtr currentProcessToken = IntPtr.Zero;
+                IntPtr primaryToken = IntPtr.Zero;
+                IntPtr envBlock = IntPtr.Zero;
 
                 try
                 {
+                    if (!OpenProcessToken(Process.GetCurrentProcess().Handle, TOKEN_ALL_ACCESS, out currentProcessToken))
+                    {
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Ошибка OpenProcessToken.");
+                    }
+
+                    if (!DuplicateTokenEx(
+                        currentProcessToken,
+                        TOKEN_ALL_ACCESS,
+                        IntPtr.Zero,
+                        SECURITY_IMPERSONATION_LEVEL.SecurityIdentification,
+                        TOKEN_TYPE.TokenPrimary,
+                        out primaryToken))
+                    {
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Ошибка DuplicateTokenEx.");
+                    }
+
+                    if (!SetTokenInformation(primaryToken, TOKEN_INFORMATION_CLASS.TokenSessionId, ref targetSessionId, sizeof(uint)))
+                    {
+                        int err = Marshal.GetLastWin32Error();
+                        Log($"ОШИБКА SetTokenInformation (TokenSessionId). Код: {err}");
+                        throw new Win32Exception(err, "Не удалось установить SessionId для токена (убедитесь, что служба запущена от LocalSystem).");
+                    }
+
                     string exePath = program.Path;
-                    string cmdLine = "";
+                    string cmdLine;
                     string workingDir = Path.GetDirectoryName(program.Path);
-
                     string ext = Path.GetExtension(program.Path).ToLowerInvariant();
-                    string argsString = parameters != null && parameters.Count > 0
-                        ? " " + string.Join(" ", parameters)
-                        : "";
+                    string argsString = BuildSafeArguments(parameters);
 
-                    // 3. Выбираем интерпретатор в зависимости от расширения
                     if (ext == ".bat" || ext == ".cmd")
                     {
                         exePath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-                        cmdLine = $"/c \"{program.Path}\"{argsString}";
-                        Log($"Обнаружен BAT-скрипт. Запуск через cmd.exe");
+                        cmdLine = $"/c \"\"{program.Path}\"{argsString}\"";
+                        Log("Обнаружен BAT/CMD-скрипт. Запуск через cmd.exe");
                     }
                     else if (ext == ".ps1")
                     {
                         string sysRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                         exePath = Path.Combine(sysRoot, @"System32\WindowsPowerShell\v1.0\powershell.exe");
-
-                        // -ExecutionPolicy Bypass нужен, чтобы запустить скрипт, даже если политика запрещает
-                        // -NoProfile ускоряет запуск
                         cmdLine = $"-NoProfile -ExecutionPolicy Bypass -File \"{program.Path}\"{argsString}";
-                        Log($"Обнаружен PowerShell-скрипт. Запуск через powershell.exe");
+                        Log("Обнаружен PowerShell-скрипт. Запуск через powershell.exe");
                     }
                     else
                     {
                         cmdLine = $"\"{program.Path}\"{argsString}";
                     }
 
-                    // 4. Создаем блок окружения (чтобы у программы были переменные среды типа %APPDATA%)
-                    CreateEnvironmentBlock(out IntPtr envBlock, userToken, false);
+                    CreateEnvironmentBlock(out envBlock, primaryToken, false);
 
-                    var startupInfo = new STARTUPINFO();
-                    startupInfo.cb = Marshal.SizeOf(startupInfo);
-                    startupInfo.lpDesktop = "winsta0\\default"; // Рабочий стол пользователя
+                    var startupInfo = new STARTUPINFO
+                    {
+                        cb = Marshal.SizeOf(typeof(STARTUPINFO)),
+                        lpDesktop = "winsta0\\default"
+                    };
 
-                    Log($"Вызов CreateProcessAsUser (Exe: {exePath}, Cmd: {cmdLine})...");
+                    Log($"Вызов CreateProcessAsUser (Session: {targetSessionId}, Exe: {exePath}, Cmd: {cmdLine})...");
 
-                    // 5. Запускаем процесс
                     bool success = CreateProcessAsUser(
-                        userToken,
+                        primaryToken,
                         exePath,
                         cmdLine,
                         IntPtr.Zero,
                         IntPtr.Zero,
                         false,
-                        CREATE_UNICODE_ENVIRONMENT,
+                        CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_CONSOLE,
                         envBlock,
                         workingDir,
                         ref startupInfo,
                         out PROCESS_INFORMATION processInfo);
-
-                    if (envBlock != IntPtr.Zero) DestroyEnvironmentBlock(envBlock);
 
                     if (!success)
                     {
@@ -109,7 +113,6 @@ namespace ElevateGate.Pipe
 
                     Log($"УСПЕХ! Процесс запущен. PID: {processInfo.dwProcessId}");
 
-                    // Закрываем хендлы, чтобы не было утечек памяти
                     CloseHandle(processInfo.hProcess);
                     CloseHandle(processInfo.hThread);
 
@@ -122,14 +125,72 @@ namespace ElevateGate.Pipe
                 }
                 finally
                 {
-                    CloseHandle(userToken);
-                    Log("Хендл токена закрыт.");
+                    if (envBlock != IntPtr.Zero) DestroyEnvironmentBlock(envBlock);
+                    if (primaryToken != IntPtr.Zero) CloseHandle(primaryToken);
+                    if (currentProcessToken != IntPtr.Zero) CloseHandle(currentProcessToken);
                 }
             });
         }
 
+        private static string BuildSafeArguments(IReadOnlyList<string> parameters)
+        {
+            if (parameters == null || parameters.Count == 0)
+                return string.Empty;
+
+            var formatted = new List<string>(parameters.Count);
+
+            foreach (var rawParam in parameters)
+            {
+                if (string.IsNullOrWhiteSpace(rawParam))
+                    continue;
+
+                int eqIndex = rawParam.IndexOf('=');
+                if (eqIndex < 0)
+                {
+                    formatted.Add(rawParam.Trim());
+                }
+                else
+                {
+                    string key = rawParam.Substring(0, eqIndex).Trim();
+                    string val = rawParam.Substring(eqIndex + 1);
+
+                    if (val.IndexOfAny(new[] { ' ', '\t' }) >= 0)
+                    {
+                        formatted.Add($"{key}=\"{val}\"");
+                    }
+                    else
+                    {
+                        formatted.Add($"{key}={val}");
+                    }
+                }
+            }
+
+            return formatted.Count > 0 ? " " + string.Join(" ", formatted) : string.Empty;
+        }
+
         #region Win32 API
+        private const uint TOKEN_ALL_ACCESS = 0xF01FF;
         private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+        private const uint CREATE_NEW_CONSOLE = 0x00000010;
+
+        private enum TOKEN_TYPE
+        {
+            TokenPrimary = 1,
+            TokenImpersonation
+        }
+
+        private enum SECURITY_IMPERSONATION_LEVEL
+        {
+            SecurityAnonymous,
+            SecurityIdentification,
+            SecurityImpersonation,
+            SecurityDelegation
+        }
+
+        private enum TOKEN_INFORMATION_CLASS
+        {
+            TokenSessionId = 12
+        }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct STARTUPINFO
@@ -150,11 +211,24 @@ namespace ElevateGate.Pipe
             public int dwProcessId, dwThreadId;
         }
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern uint WTSGetActiveConsoleSessionId();
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
 
-        [DllImport("wtsapi32.dll", SetLastError = true)]
-        private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr Token);
+        [DllImport("advapi32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern bool DuplicateTokenEx(
+            IntPtr hExistingToken,
+            uint dwDesiredAccess,
+            IntPtr lpTokenAttributes,
+            SECURITY_IMPERSONATION_LEVEL ImpersonationLevel,
+            TOKEN_TYPE TokenType,
+            out IntPtr phNewToken);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool SetTokenInformation(
+            IntPtr TokenHandle,
+            TOKEN_INFORMATION_CLASS TokenInformationClass,
+            ref uint TokenInformation,
+            uint TokenInformationLength);
 
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool CreateProcessAsUser(
