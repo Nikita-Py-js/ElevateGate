@@ -10,7 +10,6 @@ namespace ElevateGate.Shared
         public string ErrorCode { get; set; }
         public string Message { get; set; }
 
-        // Для команды "list_programs"
         public List<ProgramInfo> Programs { get; set; } = new List<ProgramInfo>();
     }
 

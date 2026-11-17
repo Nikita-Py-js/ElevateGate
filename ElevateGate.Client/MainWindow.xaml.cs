@@ -25,9 +25,7 @@ namespace ElevateGate.Client
             Loaded += MainWindow_Loaded;
             var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
 
-            // Имя пользователя (например, COMPUTER\User или DOMAIN\User)
             txtCurrentUserName.Text = $"Пользователь: {identity.Name}";
-            // Таймер для автоматического скрытия Toast-уведомлений (через 4 секунды)
             _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
             _toastTimer.Tick += (s, e) =>
             {
@@ -36,13 +34,12 @@ namespace ElevateGate.Client
             };
         }
 
-        // Метод для показа всплывающих уведомлений
         private void ShowToast(string message, bool isError = false)
         {
             ToastText.Text = message;
             ToastBorder.Background = isError
-                ? new SolidColorBrush(Color.FromRgb(231, 76, 60)) // Красный для ошибок
-                : new SolidColorBrush(Color.FromRgb(46, 204, 113)); // Зеленый для успеха
+                ? new SolidColorBrush(Color.FromRgb(231, 76, 60)) 
+                : new SolidColorBrush(Color.FromRgb(46, 204, 113));
 
             ToastBorder.Visibility = Visibility.Visible;
             _toastTimer.Stop();
@@ -118,8 +115,6 @@ namespace ElevateGate.Client
         {
             if (dgPrograms.SelectedItem is ProgramItem selected)
             {
-                // Для удаления лучше оставить стандартный MessageBox, так как это деструктивное действие, 
-                // и пользователю нужно подтвердить "Да/Нет".
                 var result = MessageBox.Show($"Вы уверены, что хотите удалить '{selected.Alias}'?",
                     "Подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
@@ -276,6 +271,13 @@ namespace ElevateGate.Client
                 ShowToast("Ошибка соединения: " + ex.Message, true);
                 return null;
             }
+        }
+
+        private void CopyToClipboard(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            Clipboard.SetText(txtCurrentUserSid.Text);
+            ShowToast("SID скопирован!", false);
+
         }
     }
 

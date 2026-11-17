@@ -44,7 +44,6 @@ namespace ElevateGate.Shared
             return JsonSerializer.Deserialize<T>(payload, JsonOptions);
         }
 
-        // Хелпер, так как в .NET Framework 4.7.2 нет ReadExactlyAsync
         private static async Task ReadExactAsync(Stream stream, byte[] buffer, int count, CancellationToken ct)
         {
             int offset = 0;
