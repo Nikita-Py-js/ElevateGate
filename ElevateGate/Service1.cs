@@ -42,7 +42,7 @@ namespace ElevateGate
                 {
                     var cfg = new AppConfig();
                     cfg.AllowedUserSids.Add("S-1-5-18");
-                    cfg.AllowedPrograms.Add(new AllowedProgram { Alias = "notepad", Path = @"C:\Windows\System32\notepad.exe" });
+                    //cfg.AllowedPrograms.Add(new AllowedProgram { Alias = "notepad", Path = @"C:\Windows\System32\notepad.exe" });
                     AppConfigLoader.Save(configPath, cfg, protector);
                     File.AppendAllText(logPath, $"[CONFIG] Создан новый файл конфигурации.\n");
                 }

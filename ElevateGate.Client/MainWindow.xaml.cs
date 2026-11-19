@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.IO.Pipes;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ElevateGate.Shared;
@@ -15,17 +17,19 @@ namespace ElevateGate.Client
 {
     public partial class MainWindow : Window
     {
-        private ObservableCollection<ProgramItem> _programs = new ObservableCollection<ProgramItem>();
-        private DispatcherTimer _toastTimer;
+        private readonly ObservableCollection<ProgramItem> _programs = new ObservableCollection<ProgramItem>();
+        private readonly DispatcherTimer _toastTimer;
+        private string _rawUserSid = string.Empty;
 
         public MainWindow()
         {
             InitializeComponent();
             dgPrograms.ItemsSource = _programs;
             Loaded += MainWindow_Loaded;
-            var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
 
-            txtCurrentUserName.Text = $"Пользователь: {identity.Name}";
+            var identity = WindowsIdentity.GetCurrent();
+            txtCurrentUserName.Text = identity.Name;
+
             _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
             _toastTimer.Tick += (s, e) =>
             {
@@ -34,12 +38,25 @@ namespace ElevateGate.Client
             };
         }
 
+        private void Nav_Checked(object sender, RoutedEventArgs e)
+        {
+            if (viewPrograms == null || viewAdd == null || viewAbout == null)
+                return;
+
+            viewPrograms.Visibility = navPrograms.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            viewAdd.Visibility = navAdd.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            viewAbout.Visibility = navAbout.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private void ShowToast(string message, bool isError = false)
         {
             ToastText.Text = message;
             ToastBorder.Background = isError
-                ? new SolidColorBrush(Color.FromRgb(231, 76, 60)) 
-                : new SolidColorBrush(Color.FromRgb(46, 204, 113));
+                ? new SolidColorBrush(Color.FromRgb(45, 20, 24))
+                : new SolidColorBrush(Color.FromRgb(19, 38, 32));
+            ToastBorder.BorderBrush = isError
+                ? new SolidColorBrush(Color.FromRgb(239, 68, 68))
+                : new SolidColorBrush(Color.FromRgb(16, 185, 129));
 
             ToastBorder.Visibility = Visibility.Visible;
             _toastTimer.Stop();
@@ -50,10 +67,14 @@ namespace ElevateGate.Client
         {
             try
             {
-                var user = System.Security.Principal.WindowsIdentity.GetCurrent().User;
-                txtCurrentUserSid.Text = $"SID: {user.Value}";
+                var user = WindowsIdentity.GetCurrent().User;
+                _rawUserSid = user?.Value ?? string.Empty;
+                txtCurrentUserSid.Text = string.IsNullOrEmpty(_rawUserSid) ? "Unknown" : _rawUserSid;
             }
-            catch { txtCurrentUserSid.Text = "SID: Unknown"; }
+            catch
+            {
+                txtCurrentUserSid.Text = "Unknown";
+            }
 
             await RefreshListAsync();
         }
@@ -66,6 +87,7 @@ namespace ElevateGate.Client
             if (resp != null && resp.Success)
             {
                 SetAuthorizedState(true, resp.IsAdmin);
+
                 _programs.Clear();
                 foreach (var p in resp.Programs)
                 {
@@ -73,14 +95,19 @@ namespace ElevateGate.Client
                     {
                         Alias = p.Alias,
                         Path = p.Path,
-                        ParamsString = "",
-                        HashStatus = p.HasHash ? "Защищено (SHA-256)" : "Без проверки"
+                        HashStatus = p.HasHash ? "SHA-256 защищён" : "Без проверки хеша",
+                        BadgeBg = p.HasHash
+                            ? new SolidColorBrush(Color.FromRgb(18, 44, 36))
+                            : new SolidColorBrush(Color.FromRgb(38, 43, 54)),
+                        BadgeFg = p.HasHash
+                            ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+                            : new SolidColorBrush(Color.FromRgb(156, 163, 175))
                     });
                 }
             }
             else if (resp != null && resp.ErrorCode == "Unauthorized")
             {
-                SetAuthorizedState(false);
+                SetAuthorizedState(false, false);
                 _programs.Clear();
             }
             else if (resp != null)
@@ -89,29 +116,46 @@ namespace ElevateGate.Client
             }
         }
 
-        private void SetAuthorizedState(bool isAuthorized, bool isAdmin = false)
+        private void SetAuthorizedState(bool isAuthorized, bool isAdmin)
         {
             pnlUnauthorized.Visibility = isAuthorized ? Visibility.Collapsed : Visibility.Visible;
 
-            // Запуск и создание ярлыков доступны всем авторизованным пользователям
             btnLaunch.IsEnabled = isAuthorized;
             btnShortcut.IsEnabled = isAuthorized;
+            btnRefresh.IsEnabled = isAuthorized;
 
-            // Добавление и удаление — только администраторам
             btnDelete.IsEnabled = isAuthorized && isAdmin;
             grpAdd.IsEnabled = isAuthorized && isAdmin;
+            navAdd.IsEnabled = isAuthorized && isAdmin;
+
+            if (!isAdmin && navAdd.IsChecked == true)
+            {
+                navPrograms.IsChecked = true;
+            }
 
             if (isAuthorized)
             {
-                statusDot.Fill = new SolidColorBrush(Color.FromRgb(46, 204, 113));
+                statusDot.Fill = new SolidColorBrush(Color.FromRgb(16, 185, 129));
                 txtStatus.Text = isAdmin
-                    ? "Служба отвечает (Режим администратора)"
-                    : "Служба отвечает (Режим пользователя — только запуск)";
+                    ? "Служба активна • Режим администратора (полный доступ)"
+                    : "Служба активна • Режим пользователя (только запуск)";
+
+                txtRoleBadge.Text = isAdmin ? "Админ" : "Пользователь";
+                txtRoleBadge.Foreground = isAdmin
+                    ? new SolidColorBrush(Color.FromRgb(224, 142, 69))
+                    : new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                roleBadge.Background = isAdmin
+                    ? new SolidColorBrush(Color.FromRgb(45, 32, 22))
+                    : new SolidColorBrush(Color.FromRgb(18, 44, 36));
             }
             else
             {
-                statusDot.Fill = new SolidColorBrush(Color.FromRgb(244, 67, 54));
-                txtStatus.Text = "Ошибка авторизации. Доступ запрещен.";
+                statusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                txtStatus.Text = "Доступ запрещён • SID не авторизован в службе";
+
+                txtRoleBadge.Text = "Заблокирован";
+                txtRoleBadge.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                roleBadge.Background = new SolidColorBrush(Color.FromRgb(50, 22, 26));
             }
         }
 
@@ -119,8 +163,11 @@ namespace ElevateGate.Client
         {
             if (dgPrograms.SelectedItem is ProgramItem selected)
             {
-                var result = MessageBox.Show($"Вы уверены, что хотите удалить '{selected.Alias}'?",
-                    "Подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                var result = MessageBox.Show(
+                    $"Удалить программу '{selected.Alias}' из белого списка?",
+                    "Подтверждение удаления",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
 
                 if (result == MessageBoxResult.Yes)
                 {
@@ -134,13 +181,13 @@ namespace ElevateGate.Client
                     }
                     else
                     {
-                        ShowToast("Ошибка удаления: " + (resp?.Message ?? "Нет ответа"), true);
+                        ShowToast("Ошибка удаления: " + (resp?.Message ?? "Нет ответа от службы"), true);
                     }
                 }
             }
             else
             {
-                ShowToast("Выберите программу для удаления.", true);
+                ShowToast("Выберите программу из списка для удаления.", true);
             }
         }
 
@@ -148,17 +195,24 @@ namespace ElevateGate.Client
         {
             var ofd = new OpenFileDialog
             {
-                Filter = "Все поддерживаемые (*.exe;*.bat;*.cmd;*.ps1)|*.exe;*.bat;*.cmd;*.ps1|Исполняемые файлы (*.exe)|*.exe|Скрипты (*.bat;*.ps1)|*.bat;*.cmd;*.ps1|Все файлы (*.*)|*.*"
+                Filter = "Поддерживаемые файлы (*.exe;*.bat;*.cmd;*.ps1)|*.exe;*.bat;*.cmd;*.ps1|Исполняемые файлы (*.exe)|*.exe|Скрипты (*.bat;*.cmd;*.ps1)|*.bat;*.cmd;*.ps1|Все файлы (*.*)|*.*"
             };
+
             if (ofd.ShowDialog() == true)
+            {
                 txtPath.Text = ofd.FileName;
+                if (string.IsNullOrWhiteSpace(txtAlias.Text))
+                {
+                    txtAlias.Text = Path.GetFileNameWithoutExtension(ofd.FileName);
+                }
+            }
         }
 
         private async void BtnAdd_Click(object sender, RoutedEventArgs e)
         {
             if (string.IsNullOrWhiteSpace(txtAlias.Text) || string.IsNullOrWhiteSpace(txtPath.Text))
             {
-                ShowToast("Заполните Алиас и Путь.", true);
+                ShowToast("Заполните Алиас и Путь к файлу.", true);
                 return;
             }
 
@@ -167,7 +221,8 @@ namespace ElevateGate.Client
             {
                 foreach (var p in txtParams.Text.Split(','))
                 {
-                    if (!string.IsNullOrWhiteSpace(p)) allowedParams.Add(p.Trim());
+                    if (!string.IsNullOrWhiteSpace(p))
+                        allowedParams.Add(p.Trim());
                 }
             }
 
@@ -183,19 +238,33 @@ namespace ElevateGate.Client
             var resp = await SendRequestAsync(req);
             if (resp != null && resp.Success)
             {
-                ShowToast("Программа успешно добавлена!");
+                ShowToast($"Программа '{req.Alias}' успешно добавлена!");
                 txtAlias.Clear();
                 txtPath.Clear();
                 txtParams.Clear();
+                navPrograms.IsChecked = true;
                 await RefreshListAsync();
             }
             else
             {
-                ShowToast("Ошибка добавления: " + (resp?.Message ?? "Нет ответа"), true);
+                ShowToast("Ошибка добавления: " + (resp?.Message ?? "Нет ответа от службы"), true);
             }
         }
 
         private async void BtnLaunch_Click(object sender, RoutedEventArgs e)
+        {
+            await LaunchSelectedProgramAsync();
+        }
+
+        private async void DgPrograms_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (dgPrograms.SelectedItem is ProgramItem)
+            {
+                await LaunchSelectedProgramAsync();
+            }
+        }
+
+        private async Task LaunchSelectedProgramAsync()
         {
             if (dgPrograms.SelectedItem is ProgramItem selected)
             {
@@ -204,16 +273,16 @@ namespace ElevateGate.Client
 
                 if (resp == null || !resp.Success)
                 {
-                    ShowToast("Ошибка запуска: " + (resp?.Message ?? "Нет ответа"), true);
+                    ShowToast("Ошибка запуска: " + (resp?.Message ?? "Нет ответа от службы"), true);
                 }
                 else
                 {
-                    ShowToast($"Успешно запущено! PID: {resp.ProcessId}");
+                    ShowToast($"Запущено '{selected.Alias}' (PID: {resp.ProcessId})");
                 }
             }
             else
             {
-                ShowToast("Выберите программу из списка.", true);
+                ShowToast("Выберите программу из списка для запуска.", true);
             }
         }
 
@@ -231,10 +300,10 @@ namespace ElevateGate.Client
                     var shortcut = shell.CreateShortcut(shortcutPath);
                     shortcut.TargetPath = clientExe;
                     shortcut.Arguments = $"--run \"{selected.Alias}\" --silent";
-                    shortcut.Description = $"Запуск {selected.Alias} от имени администратора";
+                    shortcut.Description = $"Запуск {selected.Alias} через ElevateGate";
                     shortcut.Save();
 
-                    ShowToast("Ярлык создан на рабочем столе.");
+                    ShowToast($"Ярлык «Запуск {selected.Alias}» создан на рабочем столе.");
                 }
                 catch (Exception ex)
                 {
@@ -265,9 +334,10 @@ namespace ElevateGate.Client
             }
             catch (TimeoutException)
             {
-                statusDot.Fill = new SolidColorBrush(Color.FromRgb(244, 67, 54));
-                txtStatus.Text = "Служба ElevateGate не отвечает.";
-                ShowToast("Служба ElevateGate не запущена или не отвечает.", true);
+                statusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                txtStatus.Text = "Служба ElevateGate не запущена или не отвечает";
+                txtRoleBadge.Text = "Офлайн";
+                ShowToast("Служба ElevateGate недоступна.", true);
                 return null;
             }
             catch (Exception ex)
@@ -277,11 +347,13 @@ namespace ElevateGate.Client
             }
         }
 
-        private void CopyToClipboard(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        private void CopyToClipboard(object sender, MouseButtonEventArgs e)
         {
-            Clipboard.SetText(txtCurrentUserSid.Text);
-            ShowToast("SID скопирован!", false);
-
+            if (!string.IsNullOrEmpty(_rawUserSid))
+            {
+                Clipboard.SetText(_rawUserSid);
+                ShowToast($"SID скопирован в буфер обмена: {_rawUserSid}");
+            }
         }
     }
 
@@ -289,7 +361,8 @@ namespace ElevateGate.Client
     {
         public string Alias { get; set; }
         public string Path { get; set; }
-        public string ParamsString { get; set; }
         public string HashStatus { get; set; }
+        public Brush BadgeBg { get; set; }
+        public Brush BadgeFg { get; set; }
     }
 }
