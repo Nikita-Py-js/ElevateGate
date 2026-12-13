@@ -30,6 +30,7 @@ namespace ElevateGate.Pipe
         private readonly ProcessLauncher _launcher;
         private readonly FieldProtector _protector;
         private readonly string _configPath;
+        private readonly string _updateLock = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ElevateGate.lock");
 
         private readonly SemaphoreSlim _configLock = new SemaphoreSlim(1, 1);
         private readonly object _logLock = new object();
@@ -42,6 +43,8 @@ namespace ElevateGate.Pipe
             _launcher = new ProcessLauncher();
             _protector = protector;
             _configPath = configPath;
+            // Обновлятор получает монопольный доступ только между запросами.
+            using (File.Open(_updateLock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite)) { }
         }
 
         public async Task RunAsync(CancellationToken ct)
@@ -60,7 +63,7 @@ namespace ElevateGate.Pipe
                     // и сразу открываем следующий экземпляр для новых клиентов
                     var connectedPipe = pipe;
                     pipe = null;
-                    _ = Task.Run(() => HandleClientAsync(connectedPipe, ct), ct);
+                    _ = Task.Run(() => HandleWithUpdateLockAsync(connectedPipe, ct));
                 }
                 catch (OperationCanceledException)
                 {
@@ -76,9 +79,33 @@ namespace ElevateGate.Pipe
             }
         }
 
-        private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken serverCt)
+        private async Task HandleWithUpdateLockAsync(NamedPipeServerStream pipe, CancellationToken ct)
         {
             using (pipe)
+            {
+                FileStream lease;
+                try
+                {
+                    lease = File.Open(_updateLock, FileMode.Open, FileAccess.Read, FileShare.Read);
+                }
+                catch (IOException ex) when ((ex.HResult & 0xffff) == 32)
+                {
+                    Log("[INFO] Запрос отложен на время обновления службы.");
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    Log($"[ERROR] Не удалось открыть блокировку обновления: {ex.Message}");
+                    return;
+                }
+
+                using (lease)
+                    await HandleClientAsync(pipe, ct);
+            }
+        }
+
+        private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken serverCt)
+        {
             using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(serverCt))
             {
                 timeoutCts.CancelAfter(IoTimeoutMs);

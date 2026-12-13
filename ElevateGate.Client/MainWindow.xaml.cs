@@ -28,6 +28,7 @@ namespace ElevateGate.Client
         public MainWindow()
         {
             InitializeComponent();
+            txtVersion.Text = "ElevateGate v" + typeof(MainWindow).Assembly.GetName().Version.ToString(3);
             dgPrograms.ItemsSource = _programs;
             Loaded += MainWindow_Loaded;
 
