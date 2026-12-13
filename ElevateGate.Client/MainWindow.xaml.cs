@@ -100,6 +100,7 @@ namespace ElevateGate.Client
                     {
                         Alias = p.Alias,
                         Path = p.Path,
+                        AccessPolicy = p.SkipSidCheck ? "Все пользователи" : "Только по SID",
                         HashStatus = p.HasHash ? "SHA-256 защищён" : "Без проверки хеша",
                         BadgeBg = p.HasHash
                             ? (Brush)FindResource("Selected")
@@ -240,7 +241,8 @@ namespace ElevateGate.Client
                 Alias = txtAlias.Text.Trim(),
                 NewPath = txtPath.Text.Trim(),
                 NewAllowedParameters = allowedParams,
-                CheckHash = chkCheckHash.IsChecked == true
+                CheckHash = chkCheckHash.IsChecked == true,
+                SkipSidCheck = chkSkipSidCheck.IsChecked == true
             };
 
             var resp = await SendRequestAsync(req);
@@ -251,6 +253,7 @@ namespace ElevateGate.Client
                 txtPath.Clear();
                 txtParams.Clear();
                 chkCheckHash.IsChecked = true;
+                chkSkipSidCheck.IsChecked = false;
                 navPrograms.IsChecked = true;
                 await RefreshListAsync();
             }
@@ -390,6 +393,7 @@ namespace ElevateGate.Client
     {
         public string Alias { get; set; }
         public string Path { get; set; }
+        public string AccessPolicy { get; set; }
         public string HashStatus { get; set; }
         public Brush BadgeBg { get; set; }
         public Brush BadgeFg { get; set; }

@@ -189,6 +189,8 @@
                                     <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Исполняемый файл" Binding="{Binding Path}" Width="2*" MinWidth="135"
                                                         FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                                         Foreground="{StaticResource Muted}"/>
+                                    <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Доступ по SID" Binding="{Binding AccessPolicy}" Width="142"
+                                                        Foreground="{StaticResource Muted}"/>
                                     <DataGridTemplateColumn Header="Целостность" Width="152">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
@@ -251,7 +253,9 @@
                                        FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,20"/>
 
                             <CheckBox x:Name="chkCheckHash" Content="Проверять контрольную сумму SHA-256"
-                                      IsChecked="True" Margin="0,0,0,24"/>
+                                      IsChecked="True" Margin="0,0,0,10"/>
+                            <CheckBox x:Name="chkSkipSidCheck" Content="Разрешить запуск без проверки SID"
+                                      IsChecked="False" Margin="0,0,0,24"/>
 
                             <Button Content="Сохранить" Style="{StaticResource Primary}"
                                     HorizontalAlignment="Left" Click="BtnAdd_Click"/>

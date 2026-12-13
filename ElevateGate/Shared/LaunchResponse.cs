@@ -19,5 +19,6 @@ namespace ElevateGate.Shared
         public string Alias { get; set; }
         public string Path { get; set; }
         public bool HasHash { get; set; }
+        public bool SkipSidCheck { get; set; }
     }
 }

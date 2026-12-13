@@ -102,11 +102,30 @@ namespace ElevateGate.Pipe
                 }
 
                 var (clientSid, isAdmin) = GetClientIdentity(pipe);
-                bool isAllowedUser = clientSid != null && (_allowedSids.Contains(clientSid.Value) || isAdmin);
+                bool isUserInWhitelist = clientSid != null && (_config.AllowAllUsers || _allowedSids.Contains(clientSid.Value) || isAdmin);
 
-                if (!isAllowedUser)
+                // Проверяем, разрешён ли запуск этой конкретной программы без проверки SID
+                bool skipSidForThisLaunch = false;
+                if (!isUserInWhitelist && string.Equals(request.Command, "launch", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(request.Alias))
                 {
-                    Log($"[WARN] Отклонено подключение. SID: {clientSid?.Value ?? "Unknown"}");
+                    await _configLock.WaitAsync(serverCt);
+                    try
+                    {
+                        var prog = _config.AllowedPrograms.Find(p => p.Alias.Equals(request.Alias, StringComparison.OrdinalIgnoreCase));
+                        if (prog != null && prog.SkipSidCheck)
+                        {
+                            skipSidForThisLaunch = true;
+                        }
+                    }
+                    finally
+                    {
+                        _configLock.Release();
+                    }
+                }
+
+                if (!isUserInWhitelist && !skipSidForThisLaunch)
+                {
+                    Log($"[WARN] Отклонено подключение. SID: {clientSid?.Value ?? "Unknown"}, Команда: {request.Command}");
                     try
                     {
                         var errResponse = new LaunchResponse
@@ -128,7 +147,7 @@ namespace ElevateGate.Pipe
                     return;
                 }
 
-                Log($"[INFO] Подключен SID: {clientSid.Value}, Admin: {isAdmin}, Session: {clientSessionId}, Команда: {request.Command}");
+                Log($"[INFO] Подключен SID: {clientSid?.Value ?? "Unknown"}, Admin: {isAdmin}, SkipSidCheck: {skipSidForThisLaunch}, Session: {clientSessionId}, Команда: {request.Command}");
 
                 var response = await ProcessCommandAsync(request, clientSid, clientSessionId, isAdmin, serverCt);
 
@@ -142,7 +161,7 @@ namespace ElevateGate.Pipe
                 }
                 catch (OperationCanceledException)
                 {
-                    Log($"[WARN] Таймаут отправки ответа клиенту SID: {clientSid.Value}");
+                    Log($"[WARN] Таймаут отправки ответа клиенту SID: {clientSid?.Value ?? "Unknown"}");
                 }
                 catch (Exception ex)
                 {
@@ -153,6 +172,7 @@ namespace ElevateGate.Pipe
 
         private async Task<LaunchResponse> ProcessCommandAsync(PipeRequest request, SecurityIdentifier sid, uint sessionId, bool isAdmin, CancellationToken ct)
         {
+            string sidStr = sid?.Value ?? "Unknown";
             var response = new LaunchResponse
             {
                 RequestId = request.RequestId,
@@ -178,7 +198,8 @@ namespace ElevateGate.Pipe
                                     Path = found.Path,
                                     AllowedParameters = new List<string>(found.AllowedParameters ?? new List<string>()),
                                     RequiresElevation = found.RequiresElevation,
-                                    Hash = found.Hash
+                                    Hash = found.Hash,
+                                    SkipSidCheck = found.SkipSidCheck
                                 };
                             }
                         }
@@ -192,7 +213,7 @@ namespace ElevateGate.Pipe
                             response.Success = false;
                             response.ErrorCode = "AliasNotAllowed";
                             response.Message = $"Алиас '{request.Alias}' отсутствует в белом списке.";
-                            Log($"[WARN] Отказ: алиас '{request.Alias}' не разрешен для SID: {sid.Value}");
+                            Log($"[WARN] Отказ: алиас '{request.Alias}' не разрешен для SID: {sidStr}");
                             break;
                         }
 
@@ -224,7 +245,7 @@ namespace ElevateGate.Pipe
                                 if (value != null && !IsParameterValueSafe(value))
                                 {
                                     paramsValid = false;
-                                    Log($"[SECURITY] Обнаружена попытка Command Injection! SID={sid.Value}, Alias={request.Alias}, Param={param}");
+                                    Log($"[SECURITY] Обнаружена попытка Command Injection! SID={sidStr}, Alias={request.Alias}, Param={param}");
                                     break;
                                 }
                             }
@@ -276,7 +297,7 @@ namespace ElevateGate.Pipe
                         response.Success = true;
                         response.ProcessId = pid;
                         response.Message = "Успешно запущено";
-                        Log($"[AUDIT] УСПЕХ: SID={sid.Value}, Session={sessionId}, Alias={request.Alias}, PID={pid}");
+                        Log($"[AUDIT] УСПЕХ: SID={sidStr}, Session={sessionId}, Alias={request.Alias}, PID={pid}");
                         break;
 
                     case "list_programs":
@@ -290,7 +311,8 @@ namespace ElevateGate.Pipe
                                 {
                                     Alias = p.Alias,
                                     Path = p.Path,
-                                    HasHash = !string.IsNullOrEmpty(p.Hash)
+                                    HasHash = !string.IsNullOrEmpty(p.Hash),
+                                    SkipSidCheck = p.SkipSidCheck
                                 });
                             }
                         }
@@ -306,7 +328,7 @@ namespace ElevateGate.Pipe
                             response.Success = false;
                             response.ErrorCode = "AccessDenied";
                             response.Message = "Недостаточно прав: добавлять программы может только администратор.";
-                            Log($"[SECURITY] Попытка добавления программы без прав администратора! SID: {sid.Value}");
+                            Log($"[SECURITY] Попытка добавления программы без прав администратора! SID: {sidStr}");
                             break;
                         }
 
@@ -358,7 +380,8 @@ namespace ElevateGate.Pipe
                                 Path = request.NewPath,
                                 AllowedParameters = request.NewAllowedParameters ?? new List<string>(),
                                 RequiresElevation = true,
-                                Hash = hash
+                                Hash = hash,
+                                SkipSidCheck = request.SkipSidCheck
                             };
 
                             _config.AllowedPrograms.Add(newProg);
@@ -366,7 +389,7 @@ namespace ElevateGate.Pipe
 
                             response.Success = true;
                             response.Message = "Программа добавлена.";
-                            Log($"[AUDIT] Добавлена программа: Alias={request.Alias}, Hash={!string.IsNullOrEmpty(hash)}, SID={sid.Value}");
+                            Log($"[AUDIT] Добавлена программа: Alias={request.Alias}, Hash={!string.IsNullOrEmpty(hash)}, SkipSidCheck={request.SkipSidCheck}, SID={sidStr}");
                         }
                         finally
                         {
@@ -380,7 +403,7 @@ namespace ElevateGate.Pipe
                             response.Success = false;
                             response.ErrorCode = "AccessDenied";
                             response.Message = "Недостаточно прав: удалять программы может только администратор.";
-                            Log($"[SECURITY] Попытка удаления программы без прав администратора! SID: {sid.Value}");
+                            Log($"[SECURITY] Попытка удаления программы без прав администратора! SID: {sidStr}");
                             break;
                         }
 
@@ -395,7 +418,7 @@ namespace ElevateGate.Pipe
 
                                 response.Success = true;
                                 response.Message = "Программа успешно удалена.";
-                                Log($"[AUDIT] Удалена программа: Alias={request.Alias}, SID={sid.Value}");
+                                Log($"[AUDIT] Удалена программа: Alias={request.Alias}, SID={sidStr}");
                             }
                             else
                             {
