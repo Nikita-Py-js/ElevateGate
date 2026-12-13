@@ -1,0 +1,159 @@
+<Window x:Class="ElevateGate.Client.IconSourceDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Значок ярлыка"
+        Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{StaticResource Canvas}" Foreground="{StaticResource Ink}"
+        FontFamily="Segoe UI" FontSize="14" TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+
+    <Window.Resources>
+        <Style x:Key="CleanRadioStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,0,16"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Grid Grid.Column="0" Width="15" Height="15" VerticalAlignment="Top" Margin="0,2,10,0">
+                                <Ellipse x:Name="OuterRing"
+                                         Stroke="{StaticResource Muted}"
+                                         StrokeThickness="1.2"
+                                         Fill="{StaticResource Canvas}"/>
+                                <Ellipse x:Name="InnerDot"
+                                         Width="7" Height="7"
+                                         Fill="{StaticResource Accent}"
+                                         Visibility="Collapsed"/>
+                            </Grid>
+
+                            <ContentPresenter Grid.Column="1" VerticalAlignment="Top"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="OuterRing" Property="Stroke" Value="{StaticResource Muted}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="OuterRing" Property="Stroke" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="InnerDot" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.38"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Вторичная кнопка -->
+    </Window.Resources>
+
+    <Grid Background="{StaticResource Canvas}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Основной контент -->
+        <Grid Grid.Row="0" Margin="22,22,22,20">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0"
+                       Text="Источник значка"
+                       FontFamily="Segoe UI Variable Display, Segoe UI"
+                       FontSize="19"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource Ink}"
+                       Margin="0,0,0,20"/>
+
+            <RadioButton x:Name="rbExe" Grid.Row="1" Style="{StaticResource CleanRadioStyle}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="Исполняемый файл (.exe)" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="txtExeSub" Grid.Row="1"
+                               Text="Встроенный ресурс"
+                               FontFamily="Cascadia Code, Consolas"
+                               FontSize="12"
+                               Foreground="{StaticResource Muted}"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,2,0,0"/>
+                </Grid>
+            </RadioButton>
+
+            <RadioButton x:Name="rbImageres" Grid.Row="2" Style="{StaticResource CleanRadioStyle}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="Библиотека Windows (imageres.dll)" FontWeight="SemiBold"/>
+                    <TextBlock Grid.Row="1"
+                               Text="%SystemRoot%\System32\imageres.dll"
+                               FontFamily="Cascadia Code, Consolas"
+                               FontSize="12"
+                               Foreground="{StaticResource Muted}"
+                               Margin="0,2,0,0"/>
+                </Grid>
+            </RadioButton>
+
+            <RadioButton x:Name="rbShell32" Grid.Row="3" Style="{StaticResource CleanRadioStyle}" Margin="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="Системная библиотека (SHELL32.dll)" FontWeight="SemiBold"/>
+                    <TextBlock Grid.Row="1"
+                               Text="%SystemRoot%\System32\SHELL32.dll"
+                               FontFamily="Cascadia Code, Consolas"
+                               FontSize="12"
+                               Foreground="{StaticResource Muted}"
+                               Margin="0,2,0,0"/>
+                </Grid>
+            </RadioButton>
+        </Grid>
+
+        <!-- Футер диалога -->
+        <Border Grid.Row="1"
+                Background="{StaticResource Panel}"
+                BorderBrush="{StaticResource Line}"
+                BorderThickness="0,1,0,0"
+                Padding="22,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Button Grid.Column="1"
+                        Content="Выбрать значок"
+                        Style="{StaticResource Primary}"
+                        IsDefault="True"
+                        Click="BtnConfirm_Click"/>
+
+                <Button Grid.Column="3"
+                        Content="Отмена"
+                        IsCancel="True"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

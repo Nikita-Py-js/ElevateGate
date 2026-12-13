@@ -1,17 +1,21 @@
-﻿using System;
+using ElevateGate.Shared;
+using Microsoft.Win32;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
-using ElevateGate.Shared;
-using Microsoft.Win32;
+
 
 namespace ElevateGate.Client
 {
@@ -52,11 +56,11 @@ namespace ElevateGate.Client
         {
             ToastText.Text = message;
             ToastBorder.Background = isError
-                ? new SolidColorBrush(Color.FromRgb(45, 20, 24))
-                : new SolidColorBrush(Color.FromRgb(19, 38, 32));
+                ? (Brush)FindResource("DangerBg")
+                : (Brush)FindResource("Selected");
             ToastBorder.BorderBrush = isError
-                ? new SolidColorBrush(Color.FromRgb(239, 68, 68))
-                : new SolidColorBrush(Color.FromRgb(16, 185, 129));
+                ? (Brush)FindResource("Danger")
+                : (Brush)FindResource("Accent");
 
             ToastBorder.Visibility = Visibility.Visible;
             _toastTimer.Stop();
@@ -84,6 +88,7 @@ namespace ElevateGate.Client
             var req = new PipeRequest { Command = "list_programs" };
             var resp = await SendRequestAsync(req);
 
+            emptyPrograms.Visibility = Visibility.Collapsed;
             if (resp != null && resp.Success)
             {
                 SetAuthorizedState(true, resp.IsAdmin);
@@ -97,13 +102,16 @@ namespace ElevateGate.Client
                         Path = p.Path,
                         HashStatus = p.HasHash ? "SHA-256 защищён" : "Без проверки хеша",
                         BadgeBg = p.HasHash
-                            ? new SolidColorBrush(Color.FromRgb(18, 44, 36))
-                            : new SolidColorBrush(Color.FromRgb(38, 43, 54)),
+                            ? (Brush)FindResource("Selected")
+                            : (Brush)FindResource("Panel"),
                         BadgeFg = p.HasHash
-                            ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
-                            : new SolidColorBrush(Color.FromRgb(156, 163, 175))
+                            ? (Brush)FindResource("Accent")
+                            : (Brush)FindResource("Muted")
                     });
                 }
+
+                if (_programs.Count == 0)
+                    emptyPrograms.Visibility = Visibility.Visible;
             }
             else if (resp != null && resp.ErrorCode == "Unauthorized")
             {
@@ -135,27 +143,27 @@ namespace ElevateGate.Client
 
             if (isAuthorized)
             {
-                statusDot.Fill = new SolidColorBrush(Color.FromRgb(16, 185, 129));
+                statusDot.Fill = (Brush)FindResource("Accent");
                 txtStatus.Text = isAdmin
                     ? "Служба активна • Режим администратора (полный доступ)"
                     : "Служба активна • Режим пользователя (только запуск)";
 
                 txtRoleBadge.Text = isAdmin ? "Админ" : "Пользователь";
                 txtRoleBadge.Foreground = isAdmin
-                    ? new SolidColorBrush(Color.FromRgb(224, 142, 69))
-                    : new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                    ? (Brush)FindResource("Admin")
+                    : (Brush)FindResource("Accent");
                 roleBadge.Background = isAdmin
-                    ? new SolidColorBrush(Color.FromRgb(45, 32, 22))
-                    : new SolidColorBrush(Color.FromRgb(18, 44, 36));
+                    ? (Brush)FindResource("AdminBg")
+                    : (Brush)FindResource("Selected");
             }
             else
             {
-                statusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                statusDot.Fill = (Brush)FindResource("Danger");
                 txtStatus.Text = "Доступ запрещён • SID не авторизован в службе";
 
                 txtRoleBadge.Text = "Заблокирован";
-                txtRoleBadge.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
-                roleBadge.Background = new SolidColorBrush(Color.FromRgb(50, 22, 26));
+                txtRoleBadge.Foreground = (Brush)FindResource("Danger");
+                roleBadge.Background = (Brush)FindResource("DangerBg");
             }
         }
 
@@ -242,6 +250,7 @@ namespace ElevateGate.Client
                 txtAlias.Clear();
                 txtPath.Clear();
                 txtParams.Clear();
+                chkCheckHash.IsChecked = true;
                 navPrograms.IsChecked = true;
                 await RefreshListAsync();
             }
@@ -290,8 +299,23 @@ namespace ElevateGate.Client
         {
             if (dgPrograms.SelectedItem is ProgramItem selected)
             {
+                // 1. Показываем пользователю выбор источника (.exe / imageres.dll / SHELL32.dll)
+                var sourceDialog = new IconSourceDialog(selected.Path) { Owner = this };
+                if (sourceDialog.ShowDialog() != true)
+                {
+                    return;
+                }
+
+                // 2. Открываем системный выбор конкретного значка из выбранного источника
+                string iconLocation = IconPicker.PickIconFromSource(this, sourceDialog.SelectedSourcePath);
+                if (string.IsNullOrEmpty(iconLocation))
+                {
+                    return;
+                }
+
+                // 3. Создаём ярлык на рабочем столе с выбранным значком
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-                string shortcutPath = Path.Combine(desktop, $"Запуск {selected.Alias}.lnk");
+                string shortcutPath = Path.Combine(desktop, $"ElevateGate - Запуск {selected.Alias}.lnk");
                 string clientExe = System.Reflection.Assembly.GetExecutingAssembly().Location;
 
                 try
@@ -301,6 +325,7 @@ namespace ElevateGate.Client
                     shortcut.TargetPath = clientExe;
                     shortcut.Arguments = $"--run \"{selected.Alias}\" --silent";
                     shortcut.Description = $"Запуск {selected.Alias} через ElevateGate";
+                    shortcut.IconLocation = iconLocation;
                     shortcut.Save();
 
                     ShowToast($"Ярлык «Запуск {selected.Alias}» создан на рабочем столе.");
@@ -334,7 +359,7 @@ namespace ElevateGate.Client
             }
             catch (TimeoutException)
             {
-                statusDot.Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                statusDot.Fill = (Brush)FindResource("Danger");
                 txtStatus.Text = "Служба ElevateGate не запущена или не отвечает";
                 txtRoleBadge.Text = "Офлайн";
                 ShowToast("Служба ElevateGate недоступна.", true);
@@ -355,7 +380,11 @@ namespace ElevateGate.Client
                 ShowToast($"SID скопирован в буфер обмена: {_rawUserSid}");
             }
         }
+
+
     }
+
+
 
     public class ProgramItem
     {
